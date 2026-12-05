@@ -3,6 +3,8 @@
 #include "utils.h"
 
 struct Triangle;
+struct AABB;
+struct BVHNode;
 
 class Render
 {
@@ -17,8 +19,12 @@ public:
 private:
 	void createStorageImage();
 	void createCameraUBO();
-	void createSceneInfoUBO();
 	void createTriangleBuffer();
+	void createSceneInfoUBO();
+
+	void createBVH();
+	void createBVHBuffer();
+
 
 	void createDescriptorSetLayout();
 	void createDescriptorPool();
@@ -31,6 +37,11 @@ private:
 
 private: // auxiliary
 	std::vector<Triangle> loadModel(const std::string& path);
+
+	AABB computeTriangleAABB(const Triangle& triangle);
+	AABB mergeAABB(const AABB& a, const AABB& b);
+	float surfaceArea(const AABB& box);
+	int buildBVH(int start, int end);
 
 
 private:
@@ -57,6 +68,12 @@ private:
 
 	std::vector<Triangle> triangles;
 
+	std::vector<int> triangleIndices;
+	std::vector<AABB> triangleAABBs;
+	std::vector<glm::vec3> triangleCentroids;
+	std::vector<BVHNode> bvhNodes;
+
+
 	VkImage storageImage;
 	VkDeviceMemory storageImageMemory;
 	VkImageView storageImageView;
@@ -70,6 +87,12 @@ private:
 
 	VkBuffer triangleBuffer;
 	VkDeviceMemory triangleBufferMemory;
+
+	VkBuffer triIndicesBuffer;
+	VkDeviceMemory triIndicesBufferMemory;
+	VkBuffer bvhBuffer;
+	VkDeviceMemory bvhBufferMemory;
+
 
 	VkDescriptorSetLayout descriptorSetLayout;
 	VkDescriptorPool descriptorPool;
@@ -98,3 +121,19 @@ struct SceneInfo
 {
 	alignas(16) uint32_t triangleCount;
 };
+
+struct AABB
+{
+	glm::vec3 min;
+	glm::vec3 max;
+};
+
+struct alignas(16) BVHNode
+{
+	glm::vec3 boundsMin;
+	int leftChild;
+	glm::vec3 boundsMax;
+	int rightChild;
+	int triCount;
+};
+static_assert(sizeof(BVHNode) == 48, "BVHNode alignment is wrong!");

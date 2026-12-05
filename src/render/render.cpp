@@ -18,6 +18,9 @@ void Render::initialize()
 	createTriangleBuffer();
 	createSceneInfoUBO();
 
+	createBVH();
+	createBVHBuffer();
+
 	createDescriptorSetLayout();
 	createDescriptorPool();
 	createDescriptorSets();
@@ -138,6 +141,11 @@ void Render::cleanup()
 
 	vkDestroyDescriptorPool(device, descriptorPool, nullptr);
 	vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
+
+	vkFreeMemory(device, bvhBufferMemory, nullptr);
+	vkDestroyBuffer(device, bvhBuffer, nullptr);
+	vkFreeMemory(device, triIndicesBufferMemory, nullptr);
+	vkDestroyBuffer(device, triIndicesBuffer, nullptr);
 
 	vkFreeMemory(device, triangleBufferMemory, nullptr);
 	vkDestroyBuffer(device, triangleBuffer, nullptr);
@@ -348,6 +356,74 @@ void Render::createSceneInfoUBO()
 	vkUnmapMemory(device, sceneInfoUBOMemory);
 }
 
+void Render::createBVHBuffer()
+{
+	VkDeviceSize bufferSize = sizeof(int) * triangleIndices.size();
+
+	VkBufferCreateInfo createInfo{};
+	createInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	createInfo.size = bufferSize;
+	createInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+	createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	if (vkCreateBuffer(device, &createInfo, nullptr, &triIndicesBuffer) != VK_SUCCESS)
+	{
+		throw std::runtime_error("failed to create triangle indices buffer!");
+	}
+
+	VkMemoryRequirements memReq{};
+	vkGetBufferMemoryRequirements(device, triIndicesBuffer, &memReq);
+
+	VkMemoryAllocateInfo allocInfo{};
+	allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+	allocInfo.allocationSize = memReq.size;
+	allocInfo.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, physicalDevice);
+	if (vkAllocateMemory(device, &allocInfo, nullptr, &triIndicesBufferMemory) != VK_SUCCESS)
+	{
+		throw std::runtime_error("failed to allocate triangle indices buffer memory!");
+	}
+	if (vkBindBufferMemory(device, triIndicesBuffer, triIndicesBufferMemory, 0) != VK_SUCCESS)
+	{
+		throw std::runtime_error("failed to bind triangle indices buffer memroy!");
+	}
+
+	void* data = nullptr;
+	vkMapMemory(device, triIndicesBufferMemory, 0, bufferSize, 0, &data);
+	memcpy(data, triangleIndices.data(), sizeof(int) * triangleIndices.size());
+	vkUnmapMemory(device, triIndicesBufferMemory);
+
+
+	bufferSize = sizeof(BVHNode) * bvhNodes.size();
+
+	createInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	createInfo.size = bufferSize;
+	createInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+	createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	if (vkCreateBuffer(device, &createInfo, nullptr, &bvhBuffer) != VK_SUCCESS)
+	{
+		throw std::runtime_error("failed to create bvh buffer!");
+	}
+
+	vkGetBufferMemoryRequirements(device, bvhBuffer, &memReq);
+
+	allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+	allocInfo.allocationSize = memReq.size;
+	allocInfo.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, physicalDevice);
+	if (vkAllocateMemory(device, &allocInfo, nullptr, &bvhBufferMemory) != VK_SUCCESS)
+	{
+		throw std::runtime_error("failed to allocate bvh  buffer memory!");
+	}
+	if (vkBindBufferMemory(device, bvhBuffer, bvhBufferMemory, 0) != VK_SUCCESS)
+	{
+		throw std::runtime_error("failed to bind bvh buffer memroy!");
+	}
+
+	data = nullptr;
+	vkMapMemory(device, bvhBufferMemory, 0, bufferSize, 0, &data);
+	memcpy(data, bvhNodes.data(), sizeof(BVHNode) * bvhNodes.size());
+	vkUnmapMemory(device, bvhBufferMemory);
+}
+
+
 void Render::createDescriptorSetLayout()
 {
 	VkDescriptorSetLayoutBinding imageBinding{};
@@ -374,7 +450,19 @@ void Render::createDescriptorSetLayout()
 	triangleBufferBinding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 	triangleBufferBinding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
-	std::vector<VkDescriptorSetLayoutBinding> bindings = { imageBinding, uboBinding, senceInfoUBOBinding, triangleBufferBinding };
+	VkDescriptorSetLayoutBinding triIndicesBufferBinding{};
+	triIndicesBufferBinding.binding = 4;
+	triIndicesBufferBinding.descriptorCount = 1;
+	triIndicesBufferBinding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	triIndicesBufferBinding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+	VkDescriptorSetLayoutBinding bvhBufferBinding{};
+	bvhBufferBinding.binding = 5;
+	bvhBufferBinding.descriptorCount = 1;
+	bvhBufferBinding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	bvhBufferBinding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+	std::vector<VkDescriptorSetLayoutBinding> bindings = { imageBinding, uboBinding, senceInfoUBOBinding, triangleBufferBinding, triIndicesBufferBinding, bvhBufferBinding };
 
 	VkDescriptorSetLayoutCreateInfo createInfo{};
 	createInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -388,15 +476,13 @@ void Render::createDescriptorSetLayout()
 
 void Render::createDescriptorPool()
 {
-	std::array<VkDescriptorPoolSize, 4> poolSizes{};
+	std::array<VkDescriptorPoolSize, 3> poolSizes{};
 	poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 	poolSizes[0].descriptorCount = 1 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
 	poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	poolSizes[1].descriptorCount = 1 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
-	poolSizes[2].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	poolSizes[2].descriptorCount = 1 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
-	poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-	poolSizes[3].descriptorCount = 1 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
+	poolSizes[1].descriptorCount = 2 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
+	poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	poolSizes[2].descriptorCount = 3 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
 
 	VkDescriptorPoolCreateInfo createInfo{};
 	createInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -441,8 +527,16 @@ void Render::createDescriptorSets()
 		VkDescriptorBufferInfo triangleInfo{};
 		triangleInfo.buffer = triangleBuffer;
 		triangleInfo.range = VK_WHOLE_SIZE;
+
+		VkDescriptorBufferInfo triIndicesInfo{};
+		triIndicesInfo.buffer = triIndicesBuffer;
+		triIndicesInfo.range = VK_WHOLE_SIZE;
+
+		VkDescriptorBufferInfo bvhInfo{};
+		bvhInfo.buffer = bvhBuffer;
+		bvhInfo.range = VK_WHOLE_SIZE;
 		
-		std::array<VkWriteDescriptorSet, 4> descriptorWrites{};
+		std::array<VkWriteDescriptorSet, 6> descriptorWrites{};
 
 		descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		descriptorWrites[0].dstSet = descriptorSets[i];
@@ -472,6 +566,20 @@ void Render::createDescriptorSets()
 		descriptorWrites[3].descriptorCount = 1;
 		descriptorWrites[3].pBufferInfo = &triangleInfo;
 
+		descriptorWrites[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		descriptorWrites[4].dstSet = descriptorSets[i];
+		descriptorWrites[4].dstBinding = 4;
+		descriptorWrites[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		descriptorWrites[4].descriptorCount = 1;
+		descriptorWrites[4].pBufferInfo = &triIndicesInfo;
+
+		descriptorWrites[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		descriptorWrites[5].dstSet = descriptorSets[i];
+		descriptorWrites[5].dstBinding = 5;
+		descriptorWrites[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		descriptorWrites[5].descriptorCount = 1;
+		descriptorWrites[5].pBufferInfo = &bvhInfo;
+
 		vkUpdateDescriptorSets(device, descriptorWrites.size(), descriptorWrites.data(), 0, nullptr);
 	}
 }
@@ -490,6 +598,27 @@ void Render::updateCameraUBO()
 	ubo.params = glm::vec4(fovTanHalf, aspect, (float)frameIndex, 0);
 
 	memcpy(cameraUBOMapped, &ubo, sizeof(ubo));
+}
+
+void Render::createBVH()
+{
+	for (int i = 0; i < triangles.size(); i++)
+	{
+		triangleIndices.push_back(i);
+
+		AABB box = computeTriangleAABB(triangles[i]);
+		triangleAABBs.push_back(box);
+		triangleCentroids.push_back((box.max + box.min) * 0.5f);
+	}
+
+	if (!triangleIndices.empty())
+	{
+		buildBVH(0, triangleIndices.size());
+	}
+
+	// debug(
+	std::cout << "bvh nodes:" << bvhNodes.size() << std::endl;
+	// )debug
 }
 
 
@@ -550,4 +679,82 @@ std::vector<Triangle> Render::loadModel(const std::string& path)
 	// )debug
 
 	return triangles;
+}
+
+AABB Render::computeTriangleAABB(const Triangle& triangle)
+{
+	AABB box;
+
+	glm::vec3 v0 = glm::vec3(triangle.v[0]);
+	glm::vec3 v1 = glm::vec3(triangle.v[1]);
+	glm::vec3 v2 = glm::vec3(triangle.v[2]);
+
+	box.min = glm::min(v0, glm::min(v1, v2));
+	box.max = glm::max(v0, glm::max(v1, v2));
+
+	return box;
+}
+
+AABB Render::mergeAABB(const AABB& a, const AABB& b)
+{
+	AABB result;
+	result.min = glm::min(a.min, b.min);
+	result.max = glm::max(a.max, b.max);
+	return result;
+}
+
+float Render::surfaceArea(const AABB& box)
+{
+	glm::vec3 d = box.max - box.min;
+	if (d.x < 0 || d.y < 0 || d.z < 0) return 0.0f;
+	return 2.0f * (d.x * d.y + d.y * d.z + d.z * d.x);
+}
+
+int Render::buildBVH(int start, int end)
+{
+	int nodeIndex = bvhNodes.size();
+	bvhNodes.push_back(BVHNode());
+
+	AABB nodeBounds = triangleAABBs[triangleIndices[start]];
+	AABB centroidBounds = { triangleCentroids[triangleIndices[start]], triangleCentroids[triangleIndices[start]] };
+	for (int i = start + 1; i < end; i++)
+	{
+		int triIdx = triangleIndices[i];
+		nodeBounds = mergeAABB(nodeBounds, triangleAABBs[triIdx]);
+		centroidBounds = mergeAABB(centroidBounds, { triangleCentroids[triIdx], triangleCentroids[triIdx] });
+	}
+	bvhNodes[nodeIndex].boundsMin = nodeBounds.min;
+	bvhNodes[nodeIndex].boundsMax = nodeBounds.max;
+
+	int triCount = end - start;
+	if (triCount <= 4 || centroidBounds.max == centroidBounds.min)
+	{
+		bvhNodes[nodeIndex].leftChild = start;
+		bvhNodes[nodeIndex].rightChild = end - 1;
+		bvhNodes[nodeIndex].triCount = triCount;
+		return nodeIndex;
+	}
+
+	glm::vec3 extent = centroidBounds.max - centroidBounds.min;
+	int axis = 0;
+	if (extent.y > extent.x) axis = 1;
+	if (extent.z > extent[axis]) axis = 2;
+
+	int mid = start + triCount / 2;
+
+	std::nth_element(triangleIndices.begin() + start,
+		triangleIndices.begin() + mid,
+		triangleIndices.begin() + end,
+		[this, axis](int a, int b) {
+			return triangleCentroids[a][axis] < triangleCentroids[b][axis];
+		});
+
+	int leftChild = buildBVH(start, mid);
+	int rightChild = buildBVH(mid, end);
+	bvhNodes[nodeIndex].leftChild = leftChild;
+	bvhNodes[nodeIndex].rightChild = rightChild;
+
+	bvhNodes[nodeIndex].triCount = 0;
+
+	return nodeIndex;
 }
