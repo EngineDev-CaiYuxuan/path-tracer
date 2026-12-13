@@ -10,7 +10,7 @@
 
 > A from-scratch GPU path tracer written in C++17 and GLSL. The Vulkan layer (instance / device / swapchain / command / synchronization) is hand-written, the scene is stored in storage buffers and traversed through a custom-built BVH, and Monte Carlo integration runs entirely in a compute shader with progressive multi-frame accumulation.
 
-![cube](D:\GithubDepots\path-tracer\images\cube.png)
+![cube](./images/cube.png)
 
 ## 项目定位
 
